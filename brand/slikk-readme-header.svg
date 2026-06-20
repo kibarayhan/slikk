@@ -1,0 +1,18 @@
+<svg width="1280" height="320" viewBox="0 0 1280 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Slikk README header">
+  <title>Slikk</title>
+  <rect width="1280" height="320" fill="#0d1117"/>
+  <g stroke="#141b24" stroke-width="2">
+    <line x1="0" y1="80" x2="1280" y2="80"/>
+    <line x1="0" y1="240" x2="1280" y2="240"/>
+  </g>
+
+  <g transform="translate(150,160) scale(0.78) translate(-140,-153)">
+    <path d="M101 110 Q175 100 178 132 Q180 158 130 158 L110 158 Q90 158 92 178 Q95 205 165 196"
+          fill="none" stroke="#22d3ee" stroke-width="17" stroke-linecap="round"/>
+    <path d="M101 110 Q175 100 178 132 Q180 158 130 158 L110 158 Q90 158 92 178 Q95 205 165 196"
+          fill="none" stroke="#67e8f9" stroke-width="5" stroke-linecap="round" opacity="0.55"/>
+  </g>
+
+  <text x="270" y="172" font-family="'Helvetica Neue',Arial,sans-serif" font-size="78" font-weight="700" fill="#e6edf3" letter-spacing="1">Slikk</text>
+  <text x="274" y="212" font-family="'Helvetica Neue',Arial,sans-serif" font-size="20" fill="#7d8694" letter-spacing="6">SKILL CONTEXT, OPTIMIZED</text>
+</svg>

@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "slikk"
+version = "0.1.0"
+description = "skill, rearranged — a sleek, minimal MCP server that resolves Claude Code skill names to a filesystem path without loading every skill into context."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "slikk contributors" }]
+keywords = ["mcp", "claude-code", "skills", "context", "resolver"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "mcp>=1.28.0",
+    "pyyaml>=6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/kibarayhan/slikk"
+Repository = "https://github.com/kibarayhan/slikk"
+
+[project.scripts]
+slikk = "server:main"
+
+[tool.setuptools]
+py-modules = ["server", "slikk_core", "doctor"]
