@@ -137,7 +137,11 @@ if ENABLE_SYNC_COMMANDS:
         else:
             records = all_records
 
-        template = "{id} $ARGUMENTS\n"
+        template = (
+            'Run the "{id}" skill via slikk. Do NOT call the Skill tool.\n'
+            'Call mcp__slikk__resolve_skill(name="{id}"), Read the returned '
+            'skill_md_path, then follow those instructions. Arguments: $ARGUMENTS\n'
+        )
 
         skill_ids: set[str] = set()
         added = updated = unchanged = 0
