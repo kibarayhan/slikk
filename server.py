@@ -5,13 +5,15 @@ MCP server exposing skill resolution over your .claude/skills directory.
 
 Deliberately minimal surface, by design (see conversation that produced this):
   - resolve_skill: the one tool Claude calls when it needs to find a skill.
-                    Returns path + metadata, never the full SKILL.md body,
-                    never executes anything.
+                    Returns path + metadata by default and never executes
+                    anything; with include_content=true it also inlines the
+                    SKILL.md body so an intended run skips the extra Read hop.
   - list_skills:   cheap browse/listing fallback (id + description only).
   - refresh_index: force a re-scan if skills changed since the index was built.
 
-resolve_skill returns only {found, id, skill_md_path} — minimal by design.
-Read skill_md_path for description, allowed-tools, model, and everything else.
+resolve_skill returns {found, id, skill_md_path} by default — minimal, so the
+disambiguation probe stays cheap. Read skill_md_path (or pass
+include_content=true) for description, allowed-tools, model, and the body.
 Custom-convention fields (executable, entrypoint, permissions, depends_on,
 gated_by, calls_next, requires_confirmation) are never returned — runtime
 dependencies are driven by the SKILL.md body instructions, not metadata.
@@ -64,17 +66,40 @@ SYNC_BLACKLIST: set[str] = _parse_id_list(os.environ.get("SYNC_COMMANDS_BLACKLIS
 mcp = FastMCP("slikk")
 _index = SkillIndex(SKILLS_DIR, cache_ttl_seconds=30.0)
 
+# The slash-command stub written per skill by sync_commands. The stub is the
+# known-name execute case, so it fetches the body inline (include_content=true)
+# and skips the separate Read hop; skill_md_path is still returned for the
+# skill's own relative refs, read only as a fallback if the body can't inline.
+# Module-level so it can be rendered/asserted without invoking the MCP tool.
+COMMAND_STUB_TEMPLATE = (
+    'Run the "{id}" skill via slikk. Do NOT call the Skill tool.\n'
+    'Call mcp__slikk__resolve_skill(name="{id}", include_content=true) and '
+    'follow the returned content. (If content is absent, Read the returned '
+    'skill_md_path instead.) Arguments: $ARGUMENTS\n'
+)
+
+
+def render_command_stub(skill_id: str) -> str:
+    """Render the slash-command stub body for one skill id."""
+    return COMMAND_STUB_TEMPLATE.format(id=skill_id)
+
 
 @mcp.tool()
-def resolve_skill(name: str) -> dict:
+def resolve_skill(name: str, include_content: bool = False) -> dict:
     """Resolve a skill name to its SKILL.md path. Exact match first, then fuzzy on names/descriptions.
 
     Success -> {found: true, id, skill_md_path}. Read skill_md_path for instructions/tools/model.
     Failure -> {found: false, suggestions: [ids]}; retry with a suggestion.
 
-    Returns the path only — never reads the body or executes anything.
+    include_content=false (default): cheap path probe — use to disambiguate or
+    check existence; never reads the body or executes anything.
+    include_content=true: when you already know the name and intend to run the
+    skill, also inlines the SKILL.md body as {content} alongside skill_md_path,
+    saving the follow-up Read round-trip. The path is kept so the skill's own
+    relative references (sibling files, scripts) still resolve. A read failure
+    surfaces as {content_error} with the path still returned.
     """
-    return _index.resolve(name)
+    return _index.resolve(name, include_content=include_content)
 
 
 if ENABLE_LIST_SKILLS:
@@ -137,12 +162,6 @@ if ENABLE_SYNC_COMMANDS:
         else:
             records = all_records
 
-        template = (
-            'Run the "{id}" skill via slikk. Do NOT call the Skill tool.\n'
-            'Call mcp__slikk__resolve_skill(name="{id}"), Read the returned '
-            'skill_md_path, then follow those instructions. Arguments: $ARGUMENTS\n'
-        )
-
         skill_ids: set[str] = set()
         added = updated = unchanged = 0
 
@@ -151,7 +170,7 @@ if ENABLE_SYNC_COMMANDS:
                 continue
             skill_ids.add(rec.id)
             stub = COMMANDS_DIR / f"{rec.id}.md"
-            content = template.format(id=rec.id)
+            content = render_command_stub(rec.id)
             if stub.exists():
                 if stub.read_text() == content:
                     unchanged += 1

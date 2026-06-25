@@ -65,14 +65,39 @@ class SkillRecord:
     raw_frontmatter: dict[str, Any] = field(default_factory=dict)
     parse_error: str | None = None
 
-    def to_resolution_dict(self) -> dict[str, Any]:
+    def read_content(self) -> tuple[str | None, str | None]:
+        """Read the raw SKILL.md text (frontmatter + body), the same bytes a
+        Read of skill_md_path would return. Returns (text, None) on success or
+        (None, error) on an OS failure — never raises."""
+        try:
+            text = (Path(self.path) / "SKILL.md").read_text(
+                encoding="utf-8", errors="replace"
+            )
+            return text, None
+        except OSError as e:
+            return None, f"read failed: {e}"
+
+    def to_resolution_dict(self, include_content: bool = False) -> dict[str, Any]:
         """What gets returned to Claude on a successful resolve. Minimal by
-        design — skill_md_path is all Claude needs; read it for everything else."""
-        return {
+        design — skill_md_path is all Claude needs; read it for everything else.
+
+        include_content=True additionally inlines the SKILL.md body so the
+        caller can execute without a second Read round-trip. The path is kept
+        alongside the content so relative references inside the skill (sibling
+        files, scripts) still resolve. A read failure is reported via
+        content_error rather than dropping the (still-valid) path result."""
+        result: dict[str, Any] = {
             "found": True,
             "id": self.id,
             "skill_md_path": str(Path(self.path) / "SKILL.md"),
         }
+        if include_content:
+            content, error = self.read_content()
+            if error:
+                result["content_error"] = error
+            else:
+                result["content"] = content
+        return result
 
 
 def parse_skill_md(skill_md_path: Path) -> dict[str, Any]:
@@ -153,9 +178,14 @@ class SkillIndex:
         self.refresh()
         return list(self._records.values())
 
-    def resolve(self, name: str, fuzzy_cutoff: float = 0.6, max_suggestions: int = 5) -> dict[str, Any]:
+    def resolve(self, name: str, fuzzy_cutoff: float = 0.6, max_suggestions: int = 5,
+                include_content: bool = False) -> dict[str, Any]:
         """Exact match first (case-insensitive), then fuzzy fallback against
-        both skill ids and description text."""
+        both skill ids and description text.
+
+        include_content only affects the successful-resolution shape (it inlines
+        the SKILL.md body); failed/ambiguous results are unchanged so the cheap
+        disambiguation probe stays cheap."""
         self.refresh()
 
         if not name or not name.strip():
@@ -179,7 +209,7 @@ class SkillIndex:
                     "error": f"skill '{exact_id}' exists but SKILL.md is unparseable: {rec.parse_error}",
                     "suggestions": [],
                 }
-            return rec.to_resolution_dict()
+            return rec.to_resolution_dict(include_content=include_content)
 
         # 2. fuzzy match against ids
         close = difflib.get_close_matches(name_norm, list(lower_to_id), n=max_suggestions, cutoff=fuzzy_cutoff)
@@ -190,7 +220,7 @@ class SkillIndex:
             if len(close_ids) == 1:
                 rec = self._records[close_ids[0]]
                 if not rec.parse_error:
-                    result = rec.to_resolution_dict()
+                    result = rec.to_resolution_dict(include_content=include_content)
                     result["matched_via"] = "fuzzy"
                     result["query"] = name
                     return result
