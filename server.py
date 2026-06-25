@@ -66,16 +66,24 @@ SYNC_BLACKLIST: set[str] = _parse_id_list(os.environ.get("SYNC_COMMANDS_BLACKLIS
 mcp = FastMCP("slikk")
 _index = SkillIndex(SKILLS_DIR, cache_ttl_seconds=30.0)
 
-# The slash-command stub written per skill by sync_commands. The stub is the
-# known-name execute case, so it fetches the body inline (include_content=true)
-# and skips the separate Read hop; skill_md_path is still returned for the
-# skill's own relative refs, read only as a fallback if the body can't inline.
-# Module-level so it can be rendered/asserted without invoking the MCP tool.
+# The slash-command stub written per skill by sync_commands.
+#
+# Line 1 is the stub's *description* — Claude Code surfaces it in the
+# always-loaded available-skills list, once per stub. Keep it short: a bare
+# marker, not a sentence, so the catalog footprint stays near the bare-name
+# floor. The verbose execution guidance lives in the body (lines 2+), which is
+# only injected when the command is actually invoked.
+#
+# The stub is the known-name execute case, so it fetches the body inline
+# (include_content=true) and skips the separate Read hop; skill_md_path is still
+# returned for the skill's own relative refs, read only as a fallback if the
+# body can't inline. Module-level so it can be rendered/asserted without
+# invoking the MCP tool.
 COMMAND_STUB_TEMPLATE = (
-    'Run the "{id}" skill via slikk. Do NOT call the Skill tool.\n'
-    'Call mcp__slikk__resolve_skill(name="{id}", include_content=true) and '
-    'follow the returned content. (If content is absent, Read the returned '
-    'skill_md_path instead.) Arguments: $ARGUMENTS\n'
+    'slikk skill\n'
+    'Do NOT call the Skill tool. Call mcp__slikk__resolve_skill(name="{id}", '
+    'include_content=true) and follow the returned content. (If content is '
+    'absent, Read the returned skill_md_path instead.) Arguments: $ARGUMENTS\n'
 )
 
 
