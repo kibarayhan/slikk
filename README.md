@@ -372,6 +372,11 @@ Code's `/` autocomplete. It force-refreshes the index before writing, deletes
 stubs for skills that no longer exist, and skips writes when content is
 unchanged (idempotent).
 
+Because a `/skillname` is an exact, known id, each stub instructs Claude to
+**`Read` that skill's `SKILL.md` directly** and follow it — no `resolve_skill`
+round-trip on the hot path. `resolve_skill` is named only as the fallback for
+when the file is missing or has moved.
+
 ### Filtering
 
 Whitelist and blacklist are mutually exclusive — set one or neither, not both.
@@ -408,12 +413,12 @@ All configuration is via environment variables set in your MCP config.
 
 | Env var | Default | Description |
 |---|---|---|
-| `SKILLS_DIR` | `~/.claude/skills` | Directory to scan for skill folders — set this to the **new home** you want skills to live in (e.g. `~/.agents/skills` or `~/Downloads/claude-code-skills`); any path works |
+| `SKILLS_DIR` | _(required — no default)_ | Directory to scan for skill folders — set this to the **new home** you want skills to live in (e.g. `~/.agents/skills` or `~/Downloads/claude-code-skills`); any path works. The server refuses to start if it is unset, and it should **not** be `~/.claude/skills` (the folder Claude Code auto-loads and the migration source default) |
 
 > **Windows:** Claude Code runs under **WSL**, so it's a Linux environment —
-> use the WSL paths (`~/.claude/skills`, etc.) and run slikk inside WSL like any
-> Linux setup. The default already matches. Native (non-WSL) Windows Python is
-> not supported: the path handling assumes POSIX-style `/` paths.
+> use the WSL paths and run slikk inside WSL like any Linux setup. Native
+> (non-WSL) Windows Python is not supported: the path handling assumes
+> POSIX-style `/` paths.
 
 ### Optional tools (disabled by default)
 

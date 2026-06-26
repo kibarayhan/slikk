@@ -5,13 +5,15 @@ MCP server exposing skill resolution over your .claude/skills directory.
 
 Deliberately minimal surface, by design (see conversation that produced this):
   - resolve_skill: the one tool Claude calls when it needs to find a skill.
-                    Returns path + metadata, never the full SKILL.md body,
-                    never executes anything.
+                    Returns path + metadata by default and never executes
+                    anything; with include_content=true it also inlines the
+                    SKILL.md body so an intended run skips the extra Read hop.
   - list_skills:   cheap browse/listing fallback (id + description only).
   - refresh_index: force a re-scan if skills changed since the index was built.
 
-resolve_skill returns only {found, id, skill_md_path} — minimal by design.
-Read skill_md_path for description, allowed-tools, model, and everything else.
+resolve_skill returns {found, id, skill_md_path} by default — minimal, so the
+disambiguation probe stays cheap. Read skill_md_path (or pass
+include_content=true) for description, allowed-tools, model, and the body.
 Custom-convention fields (executable, entrypoint, permissions, depends_on,
 gated_by, calls_next, requires_confirmation) are never returned — runtime
 dependencies are driven by the SKILL.md body instructions, not metadata.
@@ -24,7 +26,8 @@ What this server intentionally does NOT do:
     server never walks a dependency graph.
 
 Configuration:
-  SKILLS_DIR env var overrides the default path below.
+  SKILLS_DIR env var is REQUIRED — it names the directory your skills live in.
+  There is no default; the server refuses to start if it is unset.
 """
 
 import os
@@ -34,17 +37,26 @@ from mcp.server.fastmcp import FastMCP
 
 from doctor import run_doctor
 from migrate import run_migrate
-from slikk_core import SkillIndex
+from slikk_core import SkillIndex, render_command_stub
 
-# Defaults to the standard Claude Code skills directory, expanded per-user.
-# Override with the SKILLS_DIR env var to point at ANY location where you keep
-# skills — a subdir of ~/.claude/skills, or a completely custom folder such as
-# ~/Downloads/claude-code-skills. The path is yours to choose.
 def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").lower() in ("1", "true", "yes")
 
-DEFAULT_SKILLS_DIR = os.path.expanduser("~/.claude/skills")
-SKILLS_DIR = Path(os.path.expanduser(os.environ.get("SKILLS_DIR", DEFAULT_SKILLS_DIR)))
+# SKILLS_DIR is REQUIRED and comes from the environment — slikk has no default.
+# Point it at wherever you keep your skills (e.g. ~/.agents/skills). It is
+# deliberately NOT defaulted to ~/.claude/skills: that folder is the one Claude
+# Code auto-loads and the migration source default, and the whole model is that
+# skills live OUTSIDE it so they resolve through slikk instead of being injected
+# by default.
+_skills_dir_env = os.environ.get("SKILLS_DIR", "").strip()
+if not _skills_dir_env:
+    raise RuntimeError(
+        "SKILLS_DIR is not set. slikk has no default skills directory; set the "
+        "SKILLS_DIR env var (in the MCP registration) to where your skills live, "
+        "e.g. ~/.agents/skills. Do not point it at ~/.claude/skills (the "
+        "auto-loaded default folder / migration source)."
+    )
+SKILLS_DIR = Path(os.path.expanduser(_skills_dir_env))
 ENABLE_LIST_SKILLS = _env_flag("ENABLE_LIST_SKILLS")
 ENABLE_REFRESH_INDEX = _env_flag("ENABLE_REFRESH_INDEX")
 ENABLE_DOCTOR = _env_flag("ENABLE_DOCTOR")
@@ -64,17 +76,22 @@ SYNC_BLACKLIST: set[str] = _parse_id_list(os.environ.get("SYNC_COMMANDS_BLACKLIS
 mcp = FastMCP("slikk")
 _index = SkillIndex(SKILLS_DIR, cache_ttl_seconds=30.0)
 
-
 @mcp.tool()
-def resolve_skill(name: str) -> dict:
+def resolve_skill(name: str, include_content: bool = False) -> dict:
     """Resolve a skill name to its SKILL.md path. Exact match first, then fuzzy on names/descriptions.
 
     Success -> {found: true, id, skill_md_path}. Read skill_md_path for instructions/tools/model.
     Failure -> {found: false, suggestions: [ids]}; retry with a suggestion.
 
-    Returns the path only — never reads the body or executes anything.
+    include_content=false (default): cheap path probe — use to disambiguate or
+    check existence; never reads the body or executes anything.
+    include_content=true: when you already know the name and intend to run the
+    skill, also inlines the SKILL.md body as {content} alongside skill_md_path,
+    saving the follow-up Read round-trip. The path is kept so the skill's own
+    relative references (sibling files, scripts) still resolve. A read failure
+    surfaces as {content_error} with the path still returned.
     """
-    return _index.resolve(name)
+    return _index.resolve(name, include_content=include_content)
 
 
 if ENABLE_LIST_SKILLS:
@@ -137,12 +154,6 @@ if ENABLE_SYNC_COMMANDS:
         else:
             records = all_records
 
-        template = (
-            'Run the "{id}" skill via slikk. Do NOT call the Skill tool.\n'
-            'Call mcp__slikk__resolve_skill(name="{id}"), Read the returned '
-            'skill_md_path, then follow those instructions. Arguments: $ARGUMENTS\n'
-        )
-
         skill_ids: set[str] = set()
         added = updated = unchanged = 0
 
@@ -151,7 +162,7 @@ if ENABLE_SYNC_COMMANDS:
                 continue
             skill_ids.add(rec.id)
             stub = COMMANDS_DIR / f"{rec.id}.md"
-            content = template.format(id=rec.id)
+            content = render_command_stub(rec.id, rec.path)
             if stub.exists():
                 if stub.read_text() == content:
                     unchanged += 1

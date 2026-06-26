@@ -65,14 +65,70 @@ class SkillRecord:
     raw_frontmatter: dict[str, Any] = field(default_factory=dict)
     parse_error: str | None = None
 
-    def to_resolution_dict(self) -> dict[str, Any]:
+    def read_content(self) -> tuple[str | None, str | None]:
+        """Read the raw SKILL.md text (frontmatter + body), the same bytes a
+        Read of skill_md_path would return. Returns (text, None) on success or
+        (None, error) on an OS failure — never raises."""
+        try:
+            text = (Path(self.path) / "SKILL.md").read_text(
+                encoding="utf-8", errors="replace"
+            )
+            return text, None
+        except OSError as e:
+            return None, f"read failed: {e}"
+
+    def to_resolution_dict(self, include_content: bool = False) -> dict[str, Any]:
         """What gets returned to Claude on a successful resolve. Minimal by
-        design — skill_md_path is all Claude needs; read it for everything else."""
-        return {
+        design — skill_md_path is all Claude needs; read it for everything else.
+
+        include_content=True additionally inlines the SKILL.md body so the
+        caller can execute without a second Read round-trip. The path is kept
+        alongside the content so relative references inside the skill (sibling
+        files, scripts) still resolve. A read failure is reported via
+        content_error rather than dropping the (still-valid) path result."""
+        result: dict[str, Any] = {
             "found": True,
             "id": self.id,
             "skill_md_path": str(Path(self.path) / "SKILL.md"),
         }
+        if include_content:
+            content, error = self.read_content()
+            if error:
+                result["content_error"] = error
+            else:
+                result["content"] = content
+        return result
+
+
+# The slash-command stub written per skill by sync_commands.
+#
+# Line 1 is the stub's *description* — Claude Code surfaces it in the
+# always-loaded available-skills list, once per stub. Keep it a bare marker, not
+# a sentence, so the catalog footprint stays near the bare-name floor. The
+# execution guidance lives in the body (lines 2+), injected only when the
+# command is actually invoked.
+#
+# A `/skillname` is an exact, known id, so the stub instructs a DIRECT Read of
+# the skill's SKILL.md — no resolve_skill round-trip on the hot path. slikk's
+# resolve_skill is named only as the fallback if that file is missing/moved.
+# Lives in slikk_core (pure logic) so it can be rendered/asserted without
+# importing the env-gated MCP server.
+COMMAND_STUB_TEMPLATE = (
+    'slikk skill\n'
+    'Do NOT call the Skill tool. Read {skill_md_path} and follow its '
+    'instructions. (If that file is missing, call '
+    'mcp__slikk__resolve_skill(name="{id}") and Read the returned '
+    'skill_md_path instead.) Arguments: $ARGUMENTS\n'
+)
+
+
+def render_command_stub(skill_id: str, skill_path: str) -> str:
+    """Render the slash-command stub body for one skill.
+
+    skill_path is the skill's directory (SkillRecord.path); the stub points at
+    the SKILL.md inside it, matching the skill_md_path resolve_skill returns."""
+    skill_md_path = str(Path(skill_path) / "SKILL.md")
+    return COMMAND_STUB_TEMPLATE.format(id=skill_id, skill_md_path=skill_md_path)
 
 
 def parse_skill_md(skill_md_path: Path) -> dict[str, Any]:
@@ -153,9 +209,14 @@ class SkillIndex:
         self.refresh()
         return list(self._records.values())
 
-    def resolve(self, name: str, fuzzy_cutoff: float = 0.6, max_suggestions: int = 5) -> dict[str, Any]:
+    def resolve(self, name: str, fuzzy_cutoff: float = 0.6, max_suggestions: int = 5,
+                include_content: bool = False) -> dict[str, Any]:
         """Exact match first (case-insensitive), then fuzzy fallback against
-        both skill ids and description text."""
+        both skill ids and description text.
+
+        include_content only affects the successful-resolution shape (it inlines
+        the SKILL.md body); failed/ambiguous results are unchanged so the cheap
+        disambiguation probe stays cheap."""
         self.refresh()
 
         if not name or not name.strip():
@@ -179,7 +240,7 @@ class SkillIndex:
                     "error": f"skill '{exact_id}' exists but SKILL.md is unparseable: {rec.parse_error}",
                     "suggestions": [],
                 }
-            return rec.to_resolution_dict()
+            return rec.to_resolution_dict(include_content=include_content)
 
         # 2. fuzzy match against ids
         close = difflib.get_close_matches(name_norm, list(lower_to_id), n=max_suggestions, cutoff=fuzzy_cutoff)
@@ -190,7 +251,7 @@ class SkillIndex:
             if len(close_ids) == 1:
                 rec = self._records[close_ids[0]]
                 if not rec.parse_error:
-                    result = rec.to_resolution_dict()
+                    result = rec.to_resolution_dict(include_content=include_content)
                     result["matched_via"] = "fuzzy"
                     result["query"] = name
                     return result
