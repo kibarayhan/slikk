@@ -32,3 +32,4 @@ docs/
 # Local tooling output (not source)
 graphify-out/
 .serena/
+.codegraph/

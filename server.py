@@ -26,7 +26,8 @@ What this server intentionally does NOT do:
     server never walks a dependency graph.
 
 Configuration:
-  SKILLS_DIR env var overrides the default path below.
+  SKILLS_DIR env var is REQUIRED — it names the directory your skills live in.
+  There is no default; the server refuses to start if it is unset.
 """
 
 import os
@@ -36,17 +37,26 @@ from mcp.server.fastmcp import FastMCP
 
 from doctor import run_doctor
 from migrate import run_migrate
-from slikk_core import SkillIndex
+from slikk_core import SkillIndex, render_command_stub
 
-# Defaults to the standard Claude Code skills directory, expanded per-user.
-# Override with the SKILLS_DIR env var to point at ANY location where you keep
-# skills — a subdir of ~/.claude/skills, or a completely custom folder such as
-# ~/Downloads/claude-code-skills. The path is yours to choose.
 def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").lower() in ("1", "true", "yes")
 
-DEFAULT_SKILLS_DIR = os.path.expanduser("~/.claude/skills")
-SKILLS_DIR = Path(os.path.expanduser(os.environ.get("SKILLS_DIR", DEFAULT_SKILLS_DIR)))
+# SKILLS_DIR is REQUIRED and comes from the environment — slikk has no default.
+# Point it at wherever you keep your skills (e.g. ~/.agents/skills). It is
+# deliberately NOT defaulted to ~/.claude/skills: that folder is the one Claude
+# Code auto-loads and the migration source default, and the whole model is that
+# skills live OUTSIDE it so they resolve through slikk instead of being injected
+# by default.
+_skills_dir_env = os.environ.get("SKILLS_DIR", "").strip()
+if not _skills_dir_env:
+    raise RuntimeError(
+        "SKILLS_DIR is not set. slikk has no default skills directory; set the "
+        "SKILLS_DIR env var (in the MCP registration) to where your skills live, "
+        "e.g. ~/.agents/skills. Do not point it at ~/.claude/skills (the "
+        "auto-loaded default folder / migration source)."
+    )
+SKILLS_DIR = Path(os.path.expanduser(_skills_dir_env))
 ENABLE_LIST_SKILLS = _env_flag("ENABLE_LIST_SKILLS")
 ENABLE_REFRESH_INDEX = _env_flag("ENABLE_REFRESH_INDEX")
 ENABLE_DOCTOR = _env_flag("ENABLE_DOCTOR")
@@ -65,32 +75,6 @@ SYNC_BLACKLIST: set[str] = _parse_id_list(os.environ.get("SYNC_COMMANDS_BLACKLIS
 
 mcp = FastMCP("slikk")
 _index = SkillIndex(SKILLS_DIR, cache_ttl_seconds=30.0)
-
-# The slash-command stub written per skill by sync_commands.
-#
-# Line 1 is the stub's *description* — Claude Code surfaces it in the
-# always-loaded available-skills list, once per stub. Keep it short: a bare
-# marker, not a sentence, so the catalog footprint stays near the bare-name
-# floor. The verbose execution guidance lives in the body (lines 2+), which is
-# only injected when the command is actually invoked.
-#
-# The stub is the known-name execute case, so it fetches the body inline
-# (include_content=true) and skips the separate Read hop; skill_md_path is still
-# returned for the skill's own relative refs, read only as a fallback if the
-# body can't inline. Module-level so it can be rendered/asserted without
-# invoking the MCP tool.
-COMMAND_STUB_TEMPLATE = (
-    'slikk skill\n'
-    'Do NOT call the Skill tool. Call mcp__slikk__resolve_skill(name="{id}", '
-    'include_content=true) and follow the returned content. (If content is '
-    'absent, Read the returned skill_md_path instead.) Arguments: $ARGUMENTS\n'
-)
-
-
-def render_command_stub(skill_id: str) -> str:
-    """Render the slash-command stub body for one skill id."""
-    return COMMAND_STUB_TEMPLATE.format(id=skill_id)
-
 
 @mcp.tool()
 def resolve_skill(name: str, include_content: bool = False) -> dict:
@@ -178,7 +162,7 @@ if ENABLE_SYNC_COMMANDS:
                 continue
             skill_ids.add(rec.id)
             stub = COMMANDS_DIR / f"{rec.id}.md"
-            content = render_command_stub(rec.id)
+            content = render_command_stub(rec.id, rec.path)
             if stub.exists():
                 if stub.read_text() == content:
                     unchanged += 1

@@ -100,6 +100,37 @@ class SkillRecord:
         return result
 
 
+# The slash-command stub written per skill by sync_commands.
+#
+# Line 1 is the stub's *description* — Claude Code surfaces it in the
+# always-loaded available-skills list, once per stub. Keep it a bare marker, not
+# a sentence, so the catalog footprint stays near the bare-name floor. The
+# execution guidance lives in the body (lines 2+), injected only when the
+# command is actually invoked.
+#
+# A `/skillname` is an exact, known id, so the stub instructs a DIRECT Read of
+# the skill's SKILL.md — no resolve_skill round-trip on the hot path. slikk's
+# resolve_skill is named only as the fallback if that file is missing/moved.
+# Lives in slikk_core (pure logic) so it can be rendered/asserted without
+# importing the env-gated MCP server.
+COMMAND_STUB_TEMPLATE = (
+    'slikk skill\n'
+    'Do NOT call the Skill tool. Read {skill_md_path} and follow its '
+    'instructions. (If that file is missing, call '
+    'mcp__slikk__resolve_skill(name="{id}") and Read the returned '
+    'skill_md_path instead.) Arguments: $ARGUMENTS\n'
+)
+
+
+def render_command_stub(skill_id: str, skill_path: str) -> str:
+    """Render the slash-command stub body for one skill.
+
+    skill_path is the skill's directory (SkillRecord.path); the stub points at
+    the SKILL.md inside it, matching the skill_md_path resolve_skill returns."""
+    skill_md_path = str(Path(skill_path) / "SKILL.md")
+    return COMMAND_STUB_TEMPLATE.format(id=skill_id, skill_md_path=skill_md_path)
+
+
 def parse_skill_md(skill_md_path: Path) -> dict[str, Any]:
     """Parse the YAML frontmatter block out of a SKILL.md file.
     Returns {} (with no raise) if frontmatter is missing/malformed —
